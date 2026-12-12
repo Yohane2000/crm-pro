@@ -53,9 +53,26 @@ const navigation: NavigationGroup[] = [
         roles: COMMERCIAL_ROLES,
       },
       {
+        label: "Activités",
+        href: "/activites",
+        icon: "◷",
+        roles: COMMERCIAL_ROLES,
+      },
+      {
+        label: "Équipe",
+        href: "/equipe",
+        icon: "♧",
+        roles: ADMIN_ROLES,
+      },
+    ],
+  },
+  {
+    title: "GESTION FINANCIÈRE",
+    items: [
+      {
         label: "Revenus",
         href: "/revenus",
-        icon: "↗♙",
+        icon: "↗",
         roles: FINANCIAL_ROLES,
       },
       {
@@ -65,15 +82,27 @@ const navigation: NavigationGroup[] = [
         roles: FINANCIAL_ROLES,
       },
       {
-        label: "Activités",
-        href: "/activites",
+        label: "Paiements",
+        href: "/paiements",
+        icon: "◈",
+        roles: FINANCIAL_ROLES,
+      },
+      {
+        label: "Créances",
+        href: "/creances",
         icon: "◷",
-        roles: COMMERCIAL_ROLES,
+        roles: ["admin", "comptable"],
+      },
+      {
+        label: "Dépenses",
+        href: "/depenses",
+        icon: "↘",
+        roles: ["admin", "comptable"],
       },
     ],
   },
   {
-    title: "ANALYSE",
+    title: "ANALYSE ET DOCUMENTS",
     items: [
       {
         label: "Rapports",
@@ -82,10 +111,16 @@ const navigation: NavigationGroup[] = [
         roles: COMMERCIAL_ROLES,
       },
       {
-        label: "Équipe",
-        href: "/equipe",
-        icon: "♧",
-        roles: ADMIN_ROLES,
+        label: "Rapports financiers",
+        href: "/rapports-financiers",
+        icon: "▧",
+        roles: ["admin", "comptable"],
+      },
+      {
+        label: "Documents comptables",
+        href: "/documents-comptables",
+        icon: "▣",
+        roles: ["admin", "comptable"],
       },
     ],
   },
