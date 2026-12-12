@@ -176,8 +176,16 @@ invitationId = invitation.id;
 // 8. Envoyer l'email et diagnostiquer la réponse Supabase
 stage = "envoi de l'email Supabase";
 
-const origin = new URL(request.url).origin;
-const redirectTo = `${origin}/auth/complete-invitation`;
+const appUrl = process.env.NEXT_PUBLIC_APP_URL;
+
+if (!appUrl) {
+  throw new Error("NEXT_PUBLIC_APP_URL est manquante.");
+}
+
+const redirectTo = new URL(
+  "/auth/complete-invitation",
+  appUrl
+).toString();
 
 const { data: invitationData, error: emailError } =
   await supabaseAdmin.auth.admin.inviteUserByEmail(email, {
