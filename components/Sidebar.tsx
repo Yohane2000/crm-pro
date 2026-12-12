@@ -59,6 +59,12 @@ const navigation: NavigationGroup[] = [
         roles: FINANCIAL_ROLES,
       },
       {
+        label: "Factures",
+        href: "/factures",
+        icon: "▤",
+        roles: FINANCIAL_ROLES,
+      },
+      {
         label: "Activités",
         href: "/activites",
         icon: "◷",
