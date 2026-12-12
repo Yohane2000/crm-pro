@@ -159,7 +159,7 @@ export default function FacturesPage() {
         supabase
           .from("invoices")
           .select(
-            "id,user_id,client_id,invoice_number,title,description,issue_date,due_date,total_amount,status,notes,created_at,clients(id,name,company,email,telephone,adresse),payments(amount)"
+            "id,user_id,client_id,invoice_number,title,description,issue_date,due_date,total_amount,status,notes,created_at,clients(id,name,company,email),payments(amount)"
           )
           .order("created_at", { ascending: false }),
         supabase
@@ -187,10 +187,13 @@ export default function FacturesPage() {
       setItemsByInvoice(grouped);
     } catch (err) {
       console.error("Chargement des factures :", err);
+      const supabaseError = err as { message?: string; details?: string; hint?: string; code?: string };
       setError(
         err instanceof Error
           ? err.message
-          : "Impossible de charger les factures. Vérifie les accès Supabase."
+          : [supabaseError?.message, supabaseError?.details, supabaseError?.hint, supabaseError?.code]
+              .filter(Boolean)
+              .join(" — ") || "Impossible de charger les factures. Vérifie les accès Supabase."
       );
     } finally {
       setLoading(false);
