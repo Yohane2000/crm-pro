@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { createSupabaseBrowserClient } from "../lib/supabase-browser";
+import { createSupabaseBrowserClient } from "../../lib/supabase-browser";
 
 type UserRole = "admin" | "commercial" | "comptable";
 
