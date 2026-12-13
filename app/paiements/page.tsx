@@ -1,475 +1,480 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createSupabaseBrowserClient } from "../../lib/supabase-browser";
 
-type UserRole = "admin" | "commercial" | "comptable";
-
-type NavigationItem = {
-  label: string;
-  href: string;
-  icon: string;
-  roles: UserRole[];
-  enabled?: boolean;
+type Payment = {
+  id: string;
+  user_id: string;
+  invoice_id: string;
+  amount: number | string;
+  payment_date: string;
+  payment_method: string | null;
+  reference: string | null;
+  notes: string | null;
+  created_at: string;
 };
 
-type NavigationGroup = {
-  title: string;
-  items: NavigationItem[];
+type Invoice = {
+  id: string;
+  invoice_number: string;
+  title: string | null;
+  client_id: string;
 };
 
-const ALL_ROLES: UserRole[] = ["admin", "commercial", "comptable"];
-const ADMIN_ROLES: UserRole[] = ["admin"];
-const COMMERCIAL_ROLES: UserRole[] = ["admin", "commercial"];
-const FINANCIAL_ROLES: UserRole[] = ALL_ROLES;
-
-const navigation: NavigationGroup[] = [
-  {
-    title: "ESPACE DE TRAVAIL",
-    items: [
-      {
-        label: "Vue d'ensemble",
-        href: "/",
-        icon: "▦",
-        roles: ALL_ROLES,
-      },
-      {
-        label: "Clients",
-        href: "/clients",
-        icon: "♙",
-        roles: COMMERCIAL_ROLES,
-      },
-      {
-        label: "Prospects",
-        href: "/prospects",
-        icon: "◎",
-        roles: COMMERCIAL_ROLES,
-      },
-      {
-        label: "Ventes",
-        href: "/ventes",
-        icon: "↗",
-        roles: COMMERCIAL_ROLES,
-      },
-      {
-        label: "Revenus",
-        href: "/revenus",
-        icon: "↗♙",
-        roles: FINANCIAL_ROLES,
-      },
-      {
-        label: "Factures",
-        href: "/factures",
-        icon: "▤",
-        roles: FINANCIAL_ROLES,
-      },
-      {
-        label: "Paiements",
-        href: "/paiements",
-        icon: "◈",
-        roles: FINANCIAL_ROLES,
-      },
-      {
-        label: "Activités",
-        href: "/activites",
-        icon: "◷",
-        roles: COMMERCIAL_ROLES,
-      },
-    ],
-  },
-  {
-    title: "FINANCE",
-    items: [
-      {
-        label: "Créances",
-        href: "/creances",
-        icon: "◷",
-        roles: FINANCIAL_ROLES,
-        enabled: false,
-      },
-      {
-        label: "Dépenses",
-        href: "/depenses",
-        icon: "↘",
-        roles: FINANCIAL_ROLES,
-        enabled: false,
-      },
-      {
-        label: "Rapports financiers",
-        href: "/rapports-financiers",
-        icon: "▥",
-        roles: FINANCIAL_ROLES,
-        enabled: false,
-      },
-      {
-        label: "Documents comptables",
-        href: "/documents-comptables",
-        icon: "▧",
-        roles: FINANCIAL_ROLES,
-        enabled: false,
-      },
-    ],
-  },
-  {
-    title: "ANALYSE",
-    items: [
-      {
-        label: "Rapports",
-        href: "/rapports",
-        icon: "▥",
-        roles: COMMERCIAL_ROLES,
-      },
-      {
-        label: "Équipe",
-        href: "/equipe",
-        icon: "♧",
-        roles: ADMIN_ROLES,
-      },
-    ],
-  },
-];
-
-const roleLabels: Record<UserRole, string> = {
-  admin: "Administrateur",
-  commercial: "Commercial",
-  comptable: "Comptable",
+type Client = {
+  id: string;
+  name: string | null;
+  company: string | null;
 };
 
-export default function Sidebar() {
-  const pathname = usePathname();
-  const router = useRouter();
+type PaymentRow = Payment & {
+  invoice: Invoice | null;
+  client: Client | null;
+};
 
+const money = (value: number) =>
+  new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 }).format(
+    Number.isFinite(value) ? value : 0
+  ) + " FCFA";
+
+const formatDate = (value: string | null | undefined) => {
+  if (!value) return "—";
+  const date = new Date(`${value.slice(0, 10)}T12:00:00`);
+  return Number.isNaN(date.getTime())
+    ? value
+    : new Intl.DateTimeFormat("fr-FR").format(date);
+};
+
+const paymentMethodLabel = (method: string | null) =>
+  method?.trim() || "Non renseigné";
+
+export default function PaiementsPage() {
   const [supabase] = useState(() => createSupabaseBrowserClient());
-
-  const [userName, setUserName] = useState("Chargement...");
-  const [userRole, setUserRole] = useState<UserRole | null>(null);
-  const [userRoleLabel, setUserRoleLabel] = useState("Chargement...");
-  const [organizationName, setOrganizationName] =
-    useState("Chargement...");
-  const [initials, setInitials] = useState("U");
-  const [signingOut, setSigningOut] = useState(false);
-
+  const [rows, setRows] = useState<PaymentRow[]>([]);
+  const [userRole, setUserRole] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [search, setSearch] = useState("");
+  const [methodFilter, setMethodFilter] = useState("Tous");
+  const [periodFilter, setPeriodFilter] = useState("Tous");
+  const [selectedPayment, setSelectedPayment] = useState<PaymentRow | null>(null);
 
-  const filteredNavigation = useMemo(() => {
-    if (!userRole) return [];
-
-    return navigation
-      .map((group) => ({
-        ...group,
-        items: group.items.filter((item) =>
-          item.roles.includes(userRole)
-        ),
-      }))
-      .filter((group) => group.items.length > 0);
-  }, [userRole]);
-
-  const canAccessSettings =
-    userRole === "admin" || userRole === "commercial";
-
-  useEffect(() => {
-    let active = true;
-
-    async function loadUser() {
-      try {
-        setLoading(true);
-
-        const {
-          data: { user },
-          error: authError,
-        } = await supabase.auth.getUser();
-
-        if (!active) return;
-
-        if (authError || !user) {
-          setUserName("Non connecté");
-          setUserRole(null);
-          setUserRoleLabel("Visiteur");
-          setOrganizationName("Aucune organisation");
-          setInitials("?");
-          setLoading(false);
-          return;
-        }
-
-        const name =
-          user.user_metadata?.full_name ||
-          user.user_metadata?.name ||
-          user.user_metadata?.display_name ||
-          user.email?.split("@")[0] ||
-          "Utilisateur";
-
-        const nameParts = String(name).trim().split(/\s+/);
-
-        const avatarInitials =
-          nameParts.length > 1
-            ? `${nameParts[0][0]}${nameParts[nameParts.length - 1][0]}`
-            : nameParts[0]?.slice(0, 2) || "U";
-
-        setUserName(String(name));
-        setInitials(avatarInitials.toUpperCase());
-
-        const { data: membership, error: membershipError } =
-          await supabase
-            .from("organization_members")
-            .select("role, organization_id")
-            .eq("user_id", user.id)
-            .maybeSingle();
-
-        if (!active) return;
-
-        if (membershipError) {
-          console.error(
-            "Erreur récupération du rôle :",
-            membershipError
-          );
-
-          setUserRole(null);
-          setUserRoleLabel("Rôle indisponible");
-          setOrganizationName("Organisation indisponible");
-          setLoading(false);
-          return;
-        }
-
-        if (!membership) {
-          setUserRole(null);
-          setUserRoleLabel("Sans rôle");
-          setOrganizationName("Aucune organisation");
-          setLoading(false);
-          return;
-        }
-
-        const role = membership.role as UserRole;
-
-        if (!["admin", "commercial", "comptable"].includes(role)) {
-          setUserRole(null);
-          setUserRoleLabel("Rôle non reconnu");
-          setLoading(false);
-          return;
-        }
-
-        setUserRole(role);
-        setUserRoleLabel(roleLabels[role]);
-
-        const { data: organization, error: organizationError } =
-          await supabase
-            .from("organizations")
-            .select("name")
-            .eq("id", membership.organization_id)
-            .maybeSingle();
-
-        if (!active) return;
-
-        if (organizationError) {
-          console.error(
-            "Erreur récupération de l'organisation :",
-            organizationError
-          );
-
-          setOrganizationName("Organisation indisponible");
-        } else {
-          setOrganizationName(
-            organization?.name || "Mon organisation"
-          );
-        }
-      } catch (error) {
-        if (!active) return;
-
-        console.error("Erreur chargement utilisateur :", error);
-
-        setUserName("Utilisateur");
-        setUserRole(null);
-        setUserRoleLabel("Rôle indisponible");
-        setOrganizationName("Organisation indisponible");
-        setInitials("U");
-      } finally {
-        if (active) {
-          setLoading(false);
-        }
-      }
-    }
-
-    void loadUser();
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange(() => {
-      void loadUser();
-    });
-
-    return () => {
-      active = false;
-      subscription.unsubscribe();
-    };
-  }, [supabase]);
-
-  async function handleLogout() {
-    if (signingOut) return;
-
-    setSigningOut(true);
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setError("");
 
     try {
-      const { error } = await supabase.auth.signOut();
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
 
-      if (error) {
-        console.error("Erreur de déconnexion :", error.message);
-        setSigningOut(false);
-        return;
+      if (authError) throw authError;
+      if (!user) throw new Error("Connecte-toi pour consulter les paiements.");
+
+      const { data: membership, error: membershipError } = await supabase
+        .from("organization_members")
+        .select("organization_id, role")
+        .eq("user_id", user.id)
+        .single();
+
+      if (membershipError) throw membershipError;
+      if (!membership?.organization_id) {
+        throw new Error("Aucune organisation associée à ton compte.");
       }
 
-      router.replace("/login");
-      router.refresh();
-    } catch (error) {
-      console.error("Erreur de déconnexion :", error);
-      setSigningOut(false);
+      setUserRole(membership.role);
+
+      const { data: paymentData, error: paymentError } = await supabase
+        .from("payments")
+        .select(
+          "id,user_id,invoice_id,amount,payment_date,payment_method,reference,notes,created_at"
+        )
+        .order("payment_date", { ascending: false });
+
+      if (paymentError) throw paymentError;
+
+      const payments = (paymentData ?? []) as Payment[];
+      const invoiceIds = [...new Set(payments.map((item) => item.invoice_id).filter(Boolean))];
+
+      let invoiceMap: Record<string, Invoice> = {};
+      let clientMap: Record<string, Client> = {};
+
+      if (invoiceIds.length > 0) {
+        const { data: invoiceData, error: invoiceError } = await supabase
+          .from("invoices")
+          .select("id,invoice_number,title,client_id")
+          .in("id", invoiceIds);
+
+        if (invoiceError) throw invoiceError;
+
+        const invoices = (invoiceData ?? []) as Invoice[];
+        invoiceMap = Object.fromEntries(invoices.map((invoice) => [invoice.id, invoice]));
+
+        const clientIds = [...new Set(invoices.map((invoice) => invoice.client_id).filter(Boolean))];
+
+        if (clientIds.length > 0) {
+          const { data: clientData, error: clientError } = await supabase
+            .from("clients")
+            .select("id,name,company")
+            .in("id", clientIds);
+
+          if (clientError) throw clientError;
+          clientMap = Object.fromEntries(
+            ((clientData ?? []) as Client[]).map((client) => [client.id, client])
+          );
+        }
+      }
+
+      const mapped: PaymentRow[] = payments.map((payment) => {
+        const invoice = invoiceMap[payment.invoice_id] ?? null;
+        return {
+          ...payment,
+          invoice,
+          client: invoice ? clientMap[invoice.client_id] ?? null : null,
+        };
+      });
+
+      setRows(mapped);
+    } catch (err) {
+      console.error("Chargement des paiements :", err);
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Impossible de charger les paiements. Vérifie Supabase et les règles RLS."
+      );
+    } finally {
+      setLoading(false);
     }
-  }
+  }, [supabase]);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  const methods = useMemo(
+    () => [...new Set(rows.map((row) => paymentMethodLabel(row.payment_method)))].sort(),
+    [rows]
+  );
+
+  const filteredRows = useMemo(() => {
+    const normalizedSearch = search.trim().toLowerCase();
+    const now = new Date();
+    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const startOfYear = new Date(now.getFullYear(), 0, 1);
+
+    return rows.filter((row) => {
+      const invoiceNumber = row.invoice?.invoice_number ?? "";
+      const invoiceTitle = row.invoice?.title ?? "";
+      const clientName = row.client?.company?.trim() || row.client?.name || "";
+      const searchable = [
+        invoiceNumber,
+        invoiceTitle,
+        clientName,
+        row.reference ?? "",
+        row.payment_method ?? "",
+        row.notes ?? "",
+      ].join(" ").toLowerCase();
+
+      if (normalizedSearch && !searchable.includes(normalizedSearch)) return false;
+      if (
+        methodFilter !== "Tous" &&
+        paymentMethodLabel(row.payment_method) !== methodFilter
+      ) return false;
+
+      const date = new Date(`${row.payment_date.slice(0, 10)}T12:00:00`);
+      if (periodFilter === "Ce mois" && date < startOfMonth) return false;
+      if (periodFilter === "Cette année" && date < startOfYear) return false;
+      return true;
+    });
+  }, [rows, search, methodFilter, periodFilter]);
+
+  const totalReceived = useMemo(
+    () => rows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0),
+    [rows]
+  );
+
+  const currentMonthTotal = useMemo(() => {
+    const now = new Date();
+    return rows.reduce((sum, row) => {
+      const date = new Date(`${row.payment_date.slice(0, 10)}T12:00:00`);
+      return date.getFullYear() === now.getFullYear() &&
+        date.getMonth() === now.getMonth()
+        ? sum + (Number(row.amount) || 0)
+        : sum;
+    }, 0);
+  }, [rows]);
+
+  const averagePayment = rows.length ? totalReceived / rows.length : 0;
 
   return (
-    <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 flex-col border-r border-slate-200 bg-white p-5 md:flex">
-
-      {/* LOGO */}
-      <Link href="/" className="mb-9 flex items-center gap-3 px-1">
-        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-violet-600 text-xl font-bold text-white shadow-lg shadow-violet-200">
-          N
+    <main className="min-h-screen bg-slate-50 px-4 py-6 text-slate-900 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-7xl space-y-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.2em] text-violet-600">
+              Gestion financière
+            </p>
+            <h1 className="mt-2 text-3xl font-extrabold tracking-tight">Paiements</h1>
+            <p className="mt-1 text-sm text-slate-500">
+              Consulte et suis les encaissements de ton organisation.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void loadData()}
+              disabled={loading}
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
+            >
+              ↻ Actualiser
+            </button>
+            {userRole !== "comptable" && (
+              <Link
+                href="/revenus"
+                className="rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-violet-700"
+              >
+                + Enregistrer un paiement
+              </Link>
+            )}
+          </div>
         </div>
 
-        <div>
-          <h2 className="text-xl font-extrabold tracking-tight">
-            Nexora<span className="text-violet-600">.</span>
-          </h2>
+        {error && (
+          <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+            <p className="font-semibold">Erreur de chargement</p>
+            <p className="mt-1">{error}</p>
+            <button
+              type="button"
+              onClick={() => void loadData()}
+              className="mt-3 font-semibold underline"
+            >
+              Réessayer
+            </button>
+          </div>
+        )}
 
-          <p className="text-[10px] font-semibold tracking-[2px] text-slate-400">
-            BUSINESS SUITE
-          </p>
-        </div>
-      </Link>
+        <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {[
+            {
+              label: "Total encaissé",
+              value: money(totalReceived),
+              detail: `${rows.length} paiement(s) enregistré(s)`,
+              icon: "↗",
+            },
+            {
+              label: "Encaissé ce mois",
+              value: money(currentMonthTotal),
+              detail: "Depuis le début du mois",
+              icon: "◷",
+            },
+            {
+              label: "Paiement moyen",
+              value: money(averagePayment),
+              detail: "Montant moyen par opération",
+              icon: "◈",
+            },
+          ].map((card) => (
+            <div key={card.label} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="flex items-center justify-between">
+                <p className="text-sm font-medium text-slate-500">{card.label}</p>
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-50 text-lg text-violet-700">
+                  {card.icon}
+                </span>
+              </div>
+              <p className="mt-4 text-2xl font-extrabold tracking-tight">{card.value}</p>
+              <p className="mt-1 text-xs text-slate-400">{card.detail}</p>
+            </div>
+          ))}
+        </section>
 
-      {/* ORGANISATION */}
-      <div className="mb-8 rounded-xl border border-slate-100 bg-slate-50 p-3">
-        <p className="text-xs text-slate-400">
-          Espace de travail
-        </p>
-
-        <p className="mt-1 truncate font-semibold">
-          {organizationName}
-        </p>
-
-        <p className="mt-1 text-xs text-emerald-600">
-          ● Espace professionnel
-        </p>
-      </div>
-
-      {/* NAVIGATION DYNAMIQUE */}
-      <nav className="flex-1 space-y-7 overflow-y-auto">
-
-        {loading ? (
-          <p className="px-3 text-sm text-slate-400">
-            Chargement du menu...
-          </p>
-        ) : (
-          filteredNavigation.map((group) => (
-            <div key={group.title}>
-              <p className="mb-3 px-3 text-[10px] font-bold tracking-widest text-slate-400">
-                {group.title}
-              </p>
-
-              <div className="space-y-1">
-                {group.items.map((item) => {
-                  const isActive =
-                    item.href === "/"
-                      ? pathname === "/"
-                      : pathname === item.href ||
-                        pathname.startsWith(`${item.href}/`);
-
-                  if (item.enabled === false) {
-                    return (
-                      <div
-                        key={item.href}
-                        aria-disabled="true"
-                        title="Cette fonctionnalité sera bientôt disponible"
-                        className="flex cursor-not-allowed items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium text-slate-300"
-                      >
-                        <span className="w-5 text-center text-lg">
-                          {item.icon}
-                        </span>
-                        <span className="flex-1">{item.label}</span>
-                        <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-slate-400">
-                          Bientôt
-                        </span>
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      aria-current={isActive ? "page" : undefined}
-                      className={`flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition ${
-                        isActive
-                          ? "bg-violet-50 font-semibold text-violet-700"
-                          : "text-slate-500 hover:bg-slate-50 hover:text-violet-700"
-                      }`}
-                    >
-                      <span className="w-5 text-center text-lg">
-                        {item.icon}
-                      </span>
-
-                      {item.label}
-                    </Link>
-                  );
-                })}
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="border-b border-slate-100 p-5">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+              <div>
+                <h2 className="text-lg font-bold">Historique des paiements</h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  {filteredRows.length} résultat(s) sur {rows.length}
+                </p>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-3">
+                <input
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Rechercher facture, client, référence..."
+                  className="min-w-0 rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none transition focus:border-violet-400 focus:ring-2 focus:ring-violet-100 sm:col-span-3 lg:col-span-1"
+                />
+                <select
+                  value={methodFilter}
+                  onChange={(event) => setMethodFilter(event.target.value)}
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-violet-400"
+                >
+                  <option value="Tous">Tous les modes</option>
+                  {methods.map((method) => <option key={method} value={method}>{method}</option>)}
+                </select>
+                <select
+                  value={periodFilter}
+                  onChange={(event) => setPeriodFilter(event.target.value)}
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-violet-400"
+                >
+                  <option value="Tous">Toutes les périodes</option>
+                  <option value="Ce mois">Ce mois</option>
+                  <option value="Cette année">Cette année</option>
+                </select>
               </div>
             </div>
-          ))
-        )}
-      </nav>
+          </div>
 
-      {/* PARAMÈTRES */}
-      {!loading && canAccessSettings && (
-        <Link
-          href="/parametres"
-          className={`mb-2 flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition ${
-            pathname === "/parametres"
-              ? "bg-violet-50 text-violet-700"
-              : "text-slate-500 hover:bg-slate-50 hover:text-violet-700"
-          }`}
-        >
-          <span className="text-lg">⚙</span>
-          Paramètres
-        </Link>
-      )}
+          {loading ? (
+            <div className="p-12 text-center text-sm text-slate-500">
+              Chargement des paiements...
+            </div>
+          ) : filteredRows.length === 0 ? (
+            <div className="p-12 text-center">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-2xl">
+                ◈
+              </div>
+              <h3 className="mt-4 font-bold">Aucun paiement trouvé</h3>
+              <p className="mt-1 text-sm text-slate-500">
+                {rows.length === 0
+                  ? "Les paiements enregistrés apparaîtront ici."
+                  : "Modifie les filtres ou la recherche pour afficher des résultats."}
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[850px] text-left text-sm">
+                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                  <tr>
+                    <th className="px-5 py-4 font-semibold">Date</th>
+                    <th className="px-5 py-4 font-semibold">Référence facture</th>
+                    <th className="px-5 py-4 font-semibold">Client</th>
+                    <th className="px-5 py-4 font-semibold">Mode</th>
+                    <th className="px-5 py-4 font-semibold">Référence paiement</th>
+                    <th className="px-5 py-4 text-right font-semibold">Montant</th>
+                    <th className="px-5 py-4 text-right font-semibold">Détails</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredRows.map((row) => (
+                    <tr key={row.id} className="transition hover:bg-slate-50">
+                      <td className="whitespace-nowrap px-5 py-4 text-slate-600">
+                        {formatDate(row.payment_date)}
+                      </td>
+                      <td className="px-5 py-4">
+                        <p className="font-semibold text-slate-800">
+                          {row.invoice?.invoice_number || "Facture indisponible"}
+                        </p>
+                        <p className="mt-0.5 max-w-[190px] truncate text-xs text-slate-400">
+                          {row.invoice?.title || "—"}
+                        </p>
+                      </td>
+                      <td className="px-5 py-4 text-slate-600">
+                        {row.client?.company?.trim() || row.client?.name || "—"}
+                      </td>
+                      <td className="px-5 py-4">
+                        <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">
+                          {paymentMethodLabel(row.payment_method)}
+                        </span>
+                      </td>
+                      <td className="px-5 py-4 text-slate-500">
+                        {row.reference || "—"}
+                      </td>
+                      <td className="whitespace-nowrap px-5 py-4 text-right font-bold text-emerald-700">
+                        {money(Number(row.amount) || 0)}
+                      </td>
+                      <td className="px-5 py-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPayment(row)}
+                          className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-violet-300 hover:text-violet-700"
+                        >
+                          Consulter
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
 
-      {/* PROFIL UTILISATEUR */}
-      <div className="mt-3 flex items-center gap-3 border-t border-slate-100 pt-5">
-
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-violet-100 font-bold text-violet-700">
-          {initials}
-        </div>
-
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold text-slate-800">
-            {userName}
-          </p>
-
-          <p className="truncate text-xs text-slate-400">
-            {userRoleLabel}
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={handleLogout}
-          disabled={signingOut}
-          title="Se déconnecter"
-          aria-label="Se déconnecter"
-          className="rounded-lg p-2 text-slate-400 transition hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
-        >
-          ↪
-        </button>
+        <p className="text-xs text-slate-400">
+          Consultation en lecture seule sur cette première version. Les droits de création et de modification restent gérés par les règles RLS Supabase.
+        </p>
       </div>
-    </aside>
+
+      {selectedPayment && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setSelectedPayment(null);
+          }}
+        >
+          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-widest text-violet-600">
+                  Détail du paiement
+                </p>
+                <h2 className="mt-2 text-xl font-extrabold">
+                  {money(Number(selectedPayment.amount) || 0)}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedPayment(null)}
+                className="rounded-lg px-3 py-1 text-xl text-slate-400 hover:bg-slate-100"
+                aria-label="Fermer"
+              >
+                ×
+              </button>
+            </div>
+            <div className="mt-6 grid gap-4 sm:grid-cols-2">
+              <div>
+                <p className="text-xs text-slate-400">Date</p>
+                <p className="mt-1 font-semibold">{formatDate(selectedPayment.payment_date)}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">Mode de paiement</p>
+                <p className="mt-1 font-semibold">{paymentMethodLabel(selectedPayment.payment_method)}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">Facture</p>
+                <p className="mt-1 font-semibold">{selectedPayment.invoice?.invoice_number || "—"}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-400">Client</p>
+                <p className="mt-1 font-semibold">
+                  {selectedPayment.client?.company?.trim() || selectedPayment.client?.name || "—"}
+                </p>
+              </div>
+              <div className="sm:col-span-2">
+                <p className="text-xs text-slate-400">Référence</p>
+                <p className="mt-1 font-semibold">{selectedPayment.reference || "—"}</p>
+              </div>
+              <div className="sm:col-span-2">
+                <p className="text-xs text-slate-400">Notes</p>
+                <p className="mt-1 whitespace-pre-wrap text-sm text-slate-600">
+                  {selectedPayment.notes || "Aucune note."}
+                </p>
+              </div>
+            </div>
+            <div className="mt-6 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setSelectedPayment(null)}
+                className="rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-700"
+              >
+                Fermer
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </main>
   );
 }
